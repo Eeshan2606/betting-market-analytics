@@ -313,6 +313,12 @@ for col, (_, row) in zip((h1, h2), health.iterrows()):
         f"{int(row['rows']):,} rows",
         help=f"Latest snapshot: {row['latest_snapshot']}",
     )
-st.caption(
-    "Bronze layer row counts. Data refreshes on the 08:00 / 20:00 scheduled runs."
-)
+if DB_PATH.parent.name == "snapshot":
+    st.caption(
+        "Bronze layer row counts. This hosted demo runs on a frozen snapshot of the "
+        "data; the pipeline itself refreshes on 08:00 / 20:00 scheduled runs."
+    )
+else:
+    st.caption(
+        "Bronze layer row counts. Data refreshes on the 08:00 / 20:00 scheduled runs."
+    )

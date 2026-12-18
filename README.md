@@ -2,7 +2,7 @@
 
 A small data platform that compares what a bookmaker (DraftKings) and a prediction market (Polymarket) think about the same question: who wins the FIFA World Cup 2026. It collects prices twice a day, cleans them with dbt, and shows where the two sources disagree. A plain English "Ask the data" box lets you query the results with an AI model, with a human approving every query.
 
-**Live demo:** ADD_STREAMLIT_URL_HERE
+**Live demo:** https://eeshan-market-intelligence.streamlit.app
 
 The hosted demo runs on a frozen snapshot of the data (8 July 2026), so the numbers do not update. The pipeline code that produced it is in this repo.
 
