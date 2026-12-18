@@ -1,0 +1,6 @@
+streamlit==1.59.1
+duckdb==1.5.4
+pandas==3.0.3
+plotly==6.8.0
+anthropic==2.23.0
+tzdata==2026.6

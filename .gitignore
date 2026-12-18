@@ -1,4 +1,5 @@
 .env
+.streamlit/secrets.toml
 service-account*.json
 .dlt/secrets.toml
 .venv/
@@ -7,6 +8,7 @@ __pycache__/
 .pytest_cache/
 data/
 *.duckdb
+!snapshot/warehouse.duckdb
 *.duckdb.wal
 *.parquet
 dbt_project/target/
