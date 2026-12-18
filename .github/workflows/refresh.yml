@@ -1,13 +1,26 @@
 name: refresh data
 
-# Runs the Dagster job three times a day, so each game gets at least one
-# snapshot from both sources before kickoff. The warehouse (one DuckDB file)
-# lives as an asset on the "data" release, not in git history; the hosted app
-# downloads the latest copy.
+# Runs the Dagster job on GitHub's servers, so it keeps going when no laptop is on.
+#
+# Timing. Neither source has a daily update: prices move all the time, and the
+# most informative price is the one just before kickoff (the closing line). So
+# the three full runs sit shortly before each day's kickoff clusters (UTC):
+#   11:17  before European football from 12:30
+#   17:17  before NFL Sundays (18:00) and evening football (19:45 to 20:00)
+#   23:17  before NBA tip-offs (from 00:00) and late NFL (about 01:15)
+# Full runs cost 4 Odds API credits (one per league): 3 a day is about 370 of
+# the 500 free credits a month. Polymarket is free, so three extra runs collect
+# Polymarket only, for price history and faster results.
+# Minutes avoid :00, when GitHub delays scheduled runs most. A late run is
+# harmless: games are judged on each source's last snapshot before kickoff.
+#
+# The warehouse (one DuckDB file) lives on the "data" release, not in git
+# history; the hosted app downloads the latest copy.
 
 on:
   schedule:
-    - cron: "40 10,17,23 * * *"
+    - cron: "17 11,17,23 * * *"   # full: Polymarket + bookmakers
+    - cron: "47 5,14,20 * * *"    # Polymarket only
   workflow_dispatch:
 
 permissions:
@@ -51,7 +64,8 @@ jobs:
 
       - name: Run the pipeline (Dagster job market_refresh)
         env:
-          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+          # No key on Polymarket-only runs: the bookmaker step then skips itself.
+          ODDS_API_KEY: ${{ github.event.schedule != '47 5,14,20 * * *' && secrets.ODDS_API_KEY || '' }}
         run: dagster job execute -m orchestration.definitions -j market_refresh
 
       - name: Summary
@@ -70,3 +84,28 @@ jobs:
             --title "Latest data" --latest=false \
             --notes "DuckDB warehouse refreshed by the scheduled pipeline. Data, not a code release."
           gh release upload data data/warehouse.duckdb --clobber
+
+      # GitHub switches off schedules in public repos after 60 days with no
+      # repository activity. Once a week, commit a short status page so the
+      # schedule never lapses (and there is a readable record of the pipeline).
+      - name: Weekly status page (keeps the schedule alive)
+        if: github.event.schedule == '17 11,17,23 * * *' && github.event_name == 'schedule'
+        run: |
+          if [ "$(date -u +%u%H)" != "111" ]; then echo "Not Monday 11:xx UTC, skipping"; exit 0; fi
+          python - <<'PY'
+          import duckdb, os, datetime
+          c = duckdb.connect(os.environ["WAREHOUSE_PATH"], read_only=True)
+          c.execute("set TimeZone = 'UTC'")
+          acc = c.sql("select league_name, games_scored, brier_bookmakers, brier_polymarket, more_accurate from gold.mart_accuracy").fetchall()
+          status = c.sql("select status, count(*) from gold.mart_games group by 1 order by 1").fetchall()
+          lines = ["# Pipeline status", "", f"Updated {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d %H:%M} UTC by the scheduled refresh.", "",
+                   "## Games", ""] + [f"- {s}: {n}" for s, n in status] + ["", "## Accuracy (Brier, lower is better)", "",
+                   "| League | Games | Bookmakers | Polymarket | More accurate |", "|---|---|---|---|---|"]
+          lines += [f"| {l} | {g} | {b} | {p} | {m} |" for l, g, b, p, m in acc]
+          open("docs/pipeline_status.md", "w").write("\n".join(lines) + "\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/pipeline_status.md
+          git diff --cached --quiet || git commit -m "chore: weekly pipeline status [skip ci]"
+          git push

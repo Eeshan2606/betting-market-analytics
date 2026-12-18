@@ -4,7 +4,7 @@ Every day, sportsbooks and Polymarket (a prediction market) put a price on the s
 
 **Live app:** https://eeshan-market-intelligence.streamlit.app
 
-The data refreshes itself: a scheduled GitHub Action runs the pipeline at 10:40, 17:40 and 23:40 UTC and publishes a new warehouse, and the app picks it up.
+The data refreshes itself on GitHub's servers, with no laptop needed: full runs at 11:17, 17:17 and 23:17 UTC, timed just before each day's kickoff clusters, plus three free Polymarket-only runs. The app picks up each new warehouse.
 
 ## Why compare them
 
@@ -62,12 +62,14 @@ dagster job execute -m orchestration.definitions -j market_refresh
 streamlit run dashboard/app.py
 ```
 
-Without a local warehouse the app downloads the latest published one.
+Without a local warehouse the app downloads the latest published one. `dagster dev` also runs the job on the same full-run schedule while it is open.
 
 ## Hosting, for free
 
 - **Pipeline:** `.github/workflows/refresh.yml` restores the last warehouse from the `data` release, runs the Dagster job, prints a summary and uploads the new file. It needs one repository secret, `ODDS_API_KEY`.
-- **Quota:** 4 leagues x 1 credit x 3 runs a day is about 370 Odds API credits a month, inside the 500 free. Polymarket is free.
+- **Timing:** neither source has a daily update; prices move continuously and the price just before kickoff is the most informative. Full runs (both sources) sit before European football (12:30 UTC onwards), NFL Sundays and evening football (18:00 to 20:00) and NBA tip-offs (from 00:00). Minutes avoid the top of the hour, when GitHub delays scheduled runs most; a late run is harmless because games are judged on each source's last snapshot before kickoff.
+- **Quota:** 4 leagues x 1 credit x 3 full runs a day is about 370 Odds API credits a month, inside the 500 free. Polymarket-only runs cost nothing.
+- **Staying on:** GitHub switches off schedules in public repos after 60 days without activity, so every Monday the workflow commits `docs/pipeline_status.md`, a short status page with the latest accuracy numbers.
 - **App:** Streamlit Community Cloud, main file `dashboard/app.py`, with `LLM_API_KEY` (free Groq key) in Secrets for the AI feature.
 
 ## Design decisions

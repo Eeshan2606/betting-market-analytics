@@ -18,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA_URL = (
     "https://github.com/Eeshan2606/betting-market-analytics/releases/download/data/warehouse.duckdb"
 )
-CACHE_PATH = Path(tempfile.gettempdir()) / "betting_market_warehouse.duckdb"
+# The file must be called warehouse.duckdb: dbt-duckdb writes views that name
+# the database by its file stem ("warehouse"), so a renamed copy breaks them.
+CACHE_PATH = Path(tempfile.gettempdir()) / "betting_market" / "warehouse.duckdb"
 MAX_AGE_SECONDS = 30 * 60
 
 
@@ -27,6 +29,7 @@ class NoData(RuntimeError):
 
 
 def _download(url: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".part")
     with urllib.request.urlopen(url, timeout=60) as resp, open(tmp, "wb") as out:
         shutil.copyfileobj(resp, out)

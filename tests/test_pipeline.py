@@ -72,9 +72,16 @@ def test_accuracy_counts_only_finished_games(con):
 
 
 def test_unmatched_games_are_reported(con):
-    rows = dict(con.execute("select league, unmatched_bookmaker_games from gold.mart_match_quality").fetchall())
-    assert rows["nba"] == "Brooklyn Nets vs Boston Celtics"
-    assert rows["nfl"] is None
+    rows = {
+        r[0]: r[1:]
+        for r in con.execute(
+            "select league, unmatched_bookmaker_games, matched_games, polymarket_games from gold.mart_match_quality"
+        ).fetchall()
+    }
+    assert rows["nba"][0] == "Brooklyn Nets vs Boston Celtics"
+    assert rows["nfl"][0] is None
+    # Every Polymarket game in the window was matched.
+    assert all(matched == poly for _, matched, poly in rows.values())
 
 
 def test_missing_odds_key_skips_bookmakers_without_failing(monkeypatch):

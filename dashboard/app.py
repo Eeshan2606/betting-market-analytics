@@ -76,7 +76,7 @@ overall = accuracy[accuracy["league_name"] == "All leagues"]
 st.title("Bookmakers vs Polymarket")
 st.caption(
     "Sportsbooks and Polymarket price the same games every day. This app collects both "
-    "three times a day for the NBA, NFL, Premier League and La Liga, removes the bookmaker "
+    "several times a day for the NBA, NFL, Premier League and La Liga, removes the bookmaker "
     "margin so the numbers compare fairly, and scores which one forecast better once results "
     f"are in. Data as of {data_as_of:%d %b %Y, %H:%M} UTC."
 )
@@ -363,13 +363,16 @@ h2.dataframe(
             "bookmaker_games": "Bookmaker games",
             "polymarket_games": "Polymarket games",
             "matched_games": "Matched",
-            "unmatched_bookmaker_games": "Not matched (for review)",
+            "unmatched_bookmaker_games": "Bookmakers only (for review)",
+            "unmatched_polymarket_games": "Polymarket only (for review)",
         }
     ),
     width="stretch",
     hide_index=True,
 )
 st.caption(
-    f"Refreshed by a scheduled GitHub Action at 10:40, 17:40 and 23:40 UTC. Reading: {DB_ORIGIN}. "
-    "Unmatched games are listed by one source only, or need a team name override."
+    f"Refreshed on GitHub's servers: both sources at 11:17, 17:17 and 23:17 UTC (just before kickoff clusters), "
+    f"Polymarket only at 05:47, 14:47 and 20:47 UTC. Reading: {DB_ORIGIN}. "
+    "Counts cover games in the next four days, the window both sources are collected for. "
+    "Games listed by one source only are shown for review; a real miss needs a team name override."
 )

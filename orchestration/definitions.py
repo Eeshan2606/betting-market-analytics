@@ -85,7 +85,7 @@ market_refresh = define_asset_job(
 # job from GitHub Actions (.github/workflows/refresh.yml) at the same times.
 market_refresh_schedule = ScheduleDefinition(
     job=market_refresh,
-    cron_schedule="40 10,17,23 * * *",
+    cron_schedule="17 11,17,23 * * *",
     execution_timezone="UTC",
 )
 
