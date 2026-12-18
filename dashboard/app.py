@@ -243,11 +243,10 @@ def take_call() -> bool:
 st.divider()
 st.subheader("Ask the data")
 st.caption(
-    "Ask a question in plain English. An AI model writes a read-only SQL query, "
-    "you check it (and can edit it), then approve it. The query only sees the gold "
-    "and silver tables and cannot change anything. Examples: Which three teams have "
-    "the biggest gap between DraftKings and Polymarket? What is the average bookmaker "
-    "margin?"
+    "AI can write SQL that runs fine but answers the wrong question, so here it only drafts "
+    "the query. You read it, edit it if needed, and nothing runs until you approve. Access is "
+    "read only, so even a bad query cannot change the data. Try: Which three teams have the "
+    "biggest gap between DraftKings and Polymarket?"
 )
 
 assistant = get_assistant()
