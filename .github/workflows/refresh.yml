@@ -45,7 +45,9 @@ jobs:
             || echo "No warehouse published yet: starting a fresh one."
 
       - name: Prepare dbt manifest
-        run: dbt parse --project-dir dbt_project --profiles-dir dbt_project
+        # Absolute paths: dbt-duckdb resolves seed files from the project path,
+        # and Dagster later runs dbt from inside the project folder.
+        run: dbt parse --project-dir "$GITHUB_WORKSPACE/dbt_project" --profiles-dir "$GITHUB_WORKSPACE/dbt_project"
 
       - name: Run the pipeline (Dagster job market_refresh)
         env:

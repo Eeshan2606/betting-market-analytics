@@ -5,7 +5,6 @@ profile: betting_market_analytics
 model-paths: ["models"]
 test-paths: ["tests"]
 macro-paths: ["macros"]
-seed-paths: ["seeds"]
 
 models:
   betting_market_analytics:
@@ -19,6 +18,3 @@ models:
       +materialized: table
       +schema: gold
 
-seeds:
-  betting_market_analytics:
-    +schema: silver

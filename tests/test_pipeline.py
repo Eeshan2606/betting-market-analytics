@@ -24,7 +24,7 @@ def test_nickname_and_full_name_match_with_correct_sides(con):
     assert row[1] == pytest.approx(0.65, abs=1e-6)
 
 
-def test_override_seed_matches_renamed_club(con):
+def test_override_model_matches_renamed_club(con):
     assert con.execute(
         "select count(*) from gold.mart_games where game = 'Sevilla vs Racing Santander'"
     ).fetchone()[0] == 1

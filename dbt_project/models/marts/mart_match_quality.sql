@@ -1,6 +1,6 @@
 -- Data quality: how many upcoming games each source lists, and how many could
 -- be matched across sources. Unmatched names show where the matching rules or
--- the team_name_overrides seed need work.
+-- the team_name_overrides model need work.
 
 with as_of as (
     select max(snapshot_ts) as t
