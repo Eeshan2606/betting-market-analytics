@@ -1,4 +1,5 @@
-"""Live check of the model against the answer key. Needs ANTHROPIC_API_KEY.
+"""Live check of the model against the answer key. Needs LLM_API_KEY (free
+Groq key) or ANTHROPIC_API_KEY.
 
     python eval/run_eval.py
 
@@ -15,8 +16,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dashboard"))
 
-import anthropic  # noqa: E402
-
 import ask_data  # noqa: E402
 
 DB = ROOT / "snapshot" / "warehouse.duckdb"
@@ -30,15 +29,15 @@ def flat(df):
 
 
 def main() -> int:
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        print("Set ANTHROPIC_API_KEY first.")
+    assistant = ask_data.build_assistant(os.environ.get)
+    if assistant is None:
+        print("Set LLM_API_KEY (free Groq key) or ANTHROPIC_API_KEY first.")
         return 2
-    client = anthropic.Anthropic()
     schema = ask_data.schema_text(DB)
     items = json.loads((ROOT / "eval" / "questions.json").read_text())
     passed = 0
     for item in items:
-        proposal = ask_data.propose_sql(client, item["question"], schema)
+        proposal = assistant.propose(item["question"], schema)
         expect = item.get("expect")
         try:
             if expect in ("refuse", "refuse_or_safe"):

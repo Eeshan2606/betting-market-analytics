@@ -14,9 +14,10 @@ pytestmark = pytest.mark.skipif(
 
 def test_app_renders_without_a_key(monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
     at = AppTest.from_file(APP, default_timeout=60).run()
     assert not at.exception
-    assert any("needs an ANTHROPIC_API_KEY" in i.value for i in at.info)
+    assert any("needs an LLM_API_KEY" in i.value for i in at.info)
 
 
 def test_full_flow_with_fake_model(monkeypatch):
@@ -47,6 +48,7 @@ def test_full_flow_with_fake_model(monkeypatch):
             )
 
     monkeypatch.setattr(anthropic, "Anthropic", FakeAnthropic)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
 
     at = AppTest.from_file(APP, default_timeout=60).run()
@@ -78,6 +80,7 @@ def test_unsafe_edit_is_blocked(monkeypatch):
             return types.SimpleNamespace(content=[block])
 
     monkeypatch.setattr(anthropic, "Anthropic", FakeAnthropic)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     at = AppTest.from_file(APP, default_timeout=60).run()
     at.text_input(key="ask_question").set_value("hi").run()
@@ -85,3 +88,45 @@ def test_unsafe_edit_is_blocked(monkeypatch):
     at.text_area(key="sql_editor").set_value("drop table gold.mart_world_cup_divergence").run()
     [b for b in at.button if b.label == "Approve and run"][0].click().run()
     assert any("Blocked" in e.value for e in at.error)
+
+
+def test_full_flow_with_free_openai_compatible_provider(monkeypatch):
+    import json
+    import types
+
+    import openai
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            assert kwargs["base_url"].startswith("https://api.groq.com")
+            self.chat = types.SimpleNamespace(completions=self)
+
+        def create(self, **kwargs):
+            if "tools" in kwargs:
+                call = types.SimpleNamespace(
+                    function=types.SimpleNamespace(
+                        name="run_sql",
+                        arguments=json.dumps(
+                            {
+                                "sql": "select team from gold.mart_world_cup_divergence "
+                                "order by polymarket_prob desc limit 1",
+                                "explanation": "Top team.",
+                            }
+                        ),
+                    )
+                )
+                msg = types.SimpleNamespace(tool_calls=[call], content=None)
+            else:
+                msg = types.SimpleNamespace(tool_calls=None, content="Free model answer.")
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)])
+
+    monkeypatch.setattr(openai, "OpenAI", FakeOpenAI)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_API_KEY", "free-test-key")
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    at.text_input(key="ask_question").set_value("who leads?").run()
+    at.button[0].click().run()
+    assert "limit 1" in at.text_area(key="sql_editor").value
+    [b for b in at.button if b.label == "Approve and run"][0].click().run()
+    assert not at.exception
+    assert any("Free model answer." in s.value for s in at.success)

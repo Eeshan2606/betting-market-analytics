@@ -19,3 +19,4 @@ streamlit==1.59.1
 anthropic==2.23.0
 pytest==9.1.1
 tzdata==2026.6
+openai==3.74.0

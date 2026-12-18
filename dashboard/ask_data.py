@@ -30,6 +30,12 @@ import pandas as pd
 log = logging.getLogger("ask_data")
 
 DEFAULT_MODEL = "claude-haiku-5-5"
+
+# Free option: any OpenAI compatible API. Groq's free plan needs no card.
+# SQL and summary use different models because free quotas are per model.
+DEFAULT_FREE_BASE_URL = "https://api.groq.com/openai/v1"
+DEFAULT_FREE_SQL_MODEL = "openai/gpt-oss-120b"
+DEFAULT_FREE_SUMMARY_MODEL = "openai/gpt-oss-20b"
 ALLOWED_SCHEMAS = ("gold", "silver")
 MAX_ROWS = 200
 QUERY_TIMEOUT_SECONDS = 10
@@ -203,8 +209,25 @@ def clean_question(question: str) -> str:
     return question[:MAX_QUESTION_CHARS]
 
 
+def _proposal_from_args(args: dict | None) -> Proposal:
+    args = args or {}
+    return Proposal(
+        sql=str(args.get("sql", "")).strip(),
+        explanation=str(args.get("explanation", "")).strip(),
+    )
+
+
+def _summary_prompt(question: str, sql: str, df: pd.DataFrame) -> str:
+    return (
+        f"Question: {clean_question(question)}\n\n"
+        f"SQL that was run:\n{sql}\n\n"
+        f"Rows (CSV, {len(df)} returned, first {ROWS_SENT_TO_SUMMARY} shown):\n"
+        f"<data>\n{_frame_to_text(df)}</data>"
+    )
+
+
 def propose_sql(client, question: str, schema: str, model: str = DEFAULT_MODEL) -> Proposal:
-    """Ask the model for a query. Forces the single run_sql tool; runs nothing."""
+    """Anthropic: ask for a query. Forces the single run_sql tool; runs nothing."""
     response = client.messages.create(
         model=model,
         max_tokens=600,
@@ -215,11 +238,7 @@ def propose_sql(client, question: str, schema: str, model: str = DEFAULT_MODEL) 
     )
     for block in response.content:
         if getattr(block, "type", None) == "tool_use" and block.name == "run_sql":
-            args = block.input or {}
-            return Proposal(
-                sql=str(args.get("sql", "")).strip(),
-                explanation=str(args.get("explanation", "")).strip(),
-            )
+            return _proposal_from_args(block.input)
     return Proposal(sql="", explanation="The model did not return a query.")
 
 
@@ -232,22 +251,117 @@ def _frame_to_text(df: pd.DataFrame) -> str:
 
 
 def summarise(client, question: str, sql: str, df: pd.DataFrame, model: str = DEFAULT_MODEL) -> str:
-    """Short answer from the returned rows. No tools are given to the model."""
-    prompt = (
-        f"Question: {clean_question(question)}\n\n"
-        f"SQL that was run:\n{sql}\n\n"
-        f"Rows (CSV, {len(df)} returned, first {ROWS_SENT_TO_SUMMARY} shown):\n"
-        f"<data>\n{_frame_to_text(df)}</data>"
-    )
+    """Anthropic: short answer from the returned rows. No tools are given."""
     response = client.messages.create(
         model=model,
         max_tokens=300,
         system=SYSTEM_SUMMARISE,
-        messages=[{"role": "user", "content": prompt}],
+        messages=[{"role": "user", "content": _summary_prompt(question, sql, df)}],
     )
     return "".join(
         block.text for block in response.content if getattr(block, "type", None) == "text"
     ).strip()
+
+
+# ---------- OpenAI compatible providers (free option) ----------
+
+OPENAI_RUN_SQL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": RUN_SQL_TOOL["name"],
+        "description": RUN_SQL_TOOL["description"],
+        "parameters": RUN_SQL_TOOL["input_schema"],
+    },
+}
+
+
+def propose_sql_openai(client, question: str, schema: str, model: str = DEFAULT_FREE_SQL_MODEL) -> Proposal:
+    """OpenAI compatible: same contract as propose_sql, one forced function call."""
+    import json
+
+    response = client.chat.completions.create(
+        model=model,
+        max_tokens=1200,
+        messages=[
+            {"role": "system", "content": SYSTEM_PROPOSE + schema},
+            {"role": "user", "content": clean_question(question)},
+        ],
+        tools=[OPENAI_RUN_SQL_TOOL],
+        tool_choice={"type": "function", "function": {"name": "run_sql"}},
+    )
+    message = response.choices[0].message
+    for call in message.tool_calls or []:
+        if call.function.name == "run_sql":
+            try:
+                return _proposal_from_args(json.loads(call.function.arguments or "{}"))
+            except json.JSONDecodeError:
+                break
+    return Proposal(sql="", explanation="The model did not return a query.")
+
+
+def summarise_openai(client, question: str, sql: str, df: pd.DataFrame, model: str = DEFAULT_FREE_SUMMARY_MODEL) -> str:
+    """OpenAI compatible: short answer from the rows. No tools are given."""
+    response = client.chat.completions.create(
+        model=model,
+        max_tokens=600,
+        messages=[
+            {"role": "system", "content": SYSTEM_SUMMARISE},
+            {"role": "user", "content": _summary_prompt(question, sql, df)},
+        ],
+    )
+    return (response.choices[0].message.content or "").strip()
+
+
+@dataclass
+class Assistant:
+    """One object the app talks to, whichever provider is configured."""
+
+    provider: str  # "anthropic" or "openai_compatible"
+    client: object
+    sql_model: str
+    summary_model: str
+
+    def propose(self, question: str, schema: str) -> Proposal:
+        if self.provider == "anthropic":
+            return propose_sql(self.client, question, schema, self.sql_model)
+        return propose_sql_openai(self.client, question, schema, self.sql_model)
+
+    def summarise(self, question: str, sql: str, df: pd.DataFrame) -> str:
+        if self.provider == "anthropic":
+            return summarise(self.client, question, sql, df, self.summary_model)
+        return summarise_openai(self.client, question, sql, df, self.summary_model)
+
+
+def build_assistant(get_setting) -> Assistant | None:
+    """Pick a provider from settings. get_setting(name) returns a value or None.
+
+    LLM_API_KEY (free, e.g. a Groq key) is used first; ANTHROPIC_API_KEY is the
+    paid alternative. Returns None when no key is set.
+    """
+    free_key = get_setting("LLM_API_KEY")
+    if free_key:
+        from openai import OpenAI
+
+        client = OpenAI(
+            api_key=free_key,
+            base_url=get_setting("LLM_BASE_URL") or DEFAULT_FREE_BASE_URL,
+            timeout=30.0,
+            max_retries=1,
+        )
+        sql_model = get_setting("LLM_MODEL") or DEFAULT_FREE_SQL_MODEL
+        return Assistant(
+            "openai_compatible",
+            client,
+            sql_model,
+            get_setting("LLM_SUMMARY_MODEL") or DEFAULT_FREE_SUMMARY_MODEL,
+        )
+    anthropic_key = get_setting("ANTHROPIC_API_KEY")
+    if anthropic_key:
+        import anthropic
+
+        client = anthropic.Anthropic(api_key=anthropic_key, timeout=30.0, max_retries=1)
+        return Assistant("anthropic", client, DEFAULT_MODEL, DEFAULT_MODEL)
+    return None
 
 
 # ---------- usage caps ----------

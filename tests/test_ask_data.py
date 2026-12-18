@@ -152,3 +152,51 @@ def test_usage_cap_stops_at_limit_and_resets_next_day():
     assert cap.take(today) and cap.take(today)
     assert not cap.take(today)
     assert cap.take(today + timedelta(days=1))
+
+
+# ---------- free provider ----------
+
+
+class FakeChat:
+    def __init__(self, message):
+        self.message = message
+        self.calls = []
+        self.chat = SimpleNamespace(completions=self)
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=self.message)])
+
+
+def test_openai_propose_forces_the_single_function():
+    import json
+
+    call = SimpleNamespace(
+        function=SimpleNamespace(name="run_sql", arguments=json.dumps({"sql": "select 1", "explanation": "x"}))
+    )
+    client = FakeChat(SimpleNamespace(tool_calls=[call], content=None))
+    proposal = ask_data.propose_sql_openai(client, "q", "schema")
+    sent = client.calls[0]
+    assert sent["tool_choice"] == {"type": "function", "function": {"name": "run_sql"}}
+    assert [t["function"]["name"] for t in sent["tools"]] == ["run_sql"]
+    assert proposal.sql == "select 1"
+
+
+def test_openai_bad_arguments_give_empty_sql():
+    call = SimpleNamespace(function=SimpleNamespace(name="run_sql", arguments="not json"))
+    client = FakeChat(SimpleNamespace(tool_calls=[call], content=None))
+    assert ask_data.propose_sql_openai(client, "q", "s").sql == ""
+
+
+def test_openai_summary_has_no_tools():
+    client = FakeChat(SimpleNamespace(tool_calls=None, content=" ok "))
+    assert ask_data.summarise_openai(client, "q", "select 1", pd.DataFrame({"a": [1]})) == "ok"
+    assert "tools" not in client.calls[0]
+
+
+def test_build_assistant_prefers_free_key_and_none_without_keys():
+    settings = {"LLM_API_KEY": "k", "ANTHROPIC_API_KEY": "a"}
+    a = ask_data.build_assistant(settings.get)
+    assert a.provider == "openai_compatible"
+    assert a.sql_model != a.summary_model  # separate free quotas
+    assert ask_data.build_assistant({}.get) is None

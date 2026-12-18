@@ -206,7 +206,7 @@ MAX_SESSION_CALLS = 10
 
 @st.cache_resource
 def usage_cap() -> ask_data.UsageCap:
-    return ask_data.UsageCap(per_day=150)
+    return ask_data.UsageCap(per_day=180)
 
 
 @st.cache_resource
@@ -214,18 +214,18 @@ def schema_for_prompt(path: str) -> str:
     return ask_data.schema_text(path)
 
 
-def get_client():
-    key = os.environ.get("ANTHROPIC_API_KEY")
-    if not key:
-        try:
-            key = st.secrets["ANTHROPIC_API_KEY"]
-        except Exception:
-            key = None
-    if not key:
+def setting(name: str):
+    value = os.environ.get(name)
+    if value:
+        return value
+    try:
+        return st.secrets[name]
+    except Exception:
         return None
-    import anthropic
 
-    return anthropic.Anthropic(api_key=key, timeout=30.0, max_retries=1)
+
+def get_assistant():
+    return ask_data.build_assistant(setting)
 
 
 def take_call() -> bool:
@@ -250,9 +250,9 @@ st.caption(
     "margin?"
 )
 
-client = get_client()
-if client is None:
-    st.info("This feature needs an ANTHROPIC_API_KEY. The rest of the dashboard works without it.")
+assistant = get_assistant()
+if assistant is None:
+    st.info("This feature needs an LLM_API_KEY (free Groq key) or an ANTHROPIC_API_KEY. The rest of the dashboard works without it.")
 else:
     question = st.text_input("Your question", max_chars=300, key="ask_question")
     if st.button("Write the SQL") and question.strip():
@@ -260,9 +260,7 @@ else:
         if take_call():
             try:
                 with st.spinner("Writing the query..."):
-                    proposal = ask_data.propose_sql(
-                        client, question, schema_for_prompt(str(DB_PATH))
-                    )
+                    proposal = assistant.propose(question, schema_for_prompt(str(DB_PATH)))
                 st.session_state["proposal"] = proposal
                 st.session_state["question_asked"] = question
                 st.session_state["sql_editor"] = proposal.sql
@@ -287,8 +285,8 @@ else:
                     answer = ""
                     if take_call():
                         try:
-                            answer = ask_data.summarise(
-                                client, st.session_state["question_asked"], sql_text, df
+                            answer = assistant.summarise(
+                                st.session_state["question_asked"], sql_text, df
                             )
                         except Exception as exc:
                             answer = f"(Could not write a summary: {type(exc).__name__})"

@@ -4,3 +4,4 @@ pandas==3.0.3
 plotly==6.8.0
 anthropic==2.23.0
 tzdata==2026.6
+openai==3.74.0
