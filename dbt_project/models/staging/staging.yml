@@ -1,24 +1,34 @@
 version: 2
 
 models:
-  - name: stg_bookmaker_odds
-    description: Flattened bookmaker odds with implied probabilities, one row per outcome per snapshot.
+  - name: stg_polymarket_outcomes
+    description: Polymarket game prices, one row per snapshot, game and outcome (team or Draw).
     columns:
       - name: snapshot_ts
         tests: [not_null]
-      - name: bookmaker
+      - name: league
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['nba', 'nfl', 'epl', 'laliga']
+      - name: event_id
         tests: [not_null]
-      - name: decimal_odds
+      - name: outcome_name
         tests: [not_null]
-      - name: implied_probability
+      - name: price
         tests: [not_null]
 
-  - name: stg_polymarket_markets
-    description: Parsed Polymarket binary markets, one row per market per snapshot. yes_price is the implied probability.
+  - name: stg_bookmaker_odds
+    description: Bookmaker match odds, one row per snapshot, event, bookmaker and outcome.
     columns:
       - name: snapshot_ts
         tests: [not_null]
-      - name: question
+      - name: league
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['nba', 'nfl', 'epl', 'laliga']
+      - name: bookmaker
         tests: [not_null]
-      - name: yes_price
+      - name: implied_probability
         tests: [not_null]

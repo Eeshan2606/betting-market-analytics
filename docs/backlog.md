@@ -1,25 +1,22 @@
 # Backlog
 
-## Next session
-- Dashboard editorial redesign: five-act narrative structure
-  (1 The Race: hero + auto-generated headline + deltas;
-   2 The Matches: semifinal h2h matchup cards;
-   3 The Movers: polymarket one_day/one_week price-change fields;
-   4 The Disagreement: relative divergence callouts + colored table;
-   5 The House Edge: vig infographic incl. exchange back/lay spread)
-  plus methodology expander. May need silver model for h2h match odds.
-- Public hosting, option A: parquet extract committed to repo,
-  app reads parquet if present else warehouse; Streamlit Community Cloud.
+## Done in v2 (December 2026)
+- Daily games across NBA, NFL, Premier League and La Liga instead of one World Cup market
+- Game matching across sources (normalized names, Jaro-Winkler, override seed, match quality report)
+- Results from settled Polymarket markets, Brier score per source and league
+- Scheduled refresh on GitHub Actions running the Dagster job; warehouse as a release asset
+- Ask the data: human approved read-only NL to SQL, tests and an eval answer key
 - README
-- Phase 5: Dockerfile + docker-compose, GitHub Actions CI (lint + dbt build)
 
-## Post-MVP
-- Outcome resolution + calibration scoring (Brier) per market
-- Divergence alerting: relative/statistical thresholds, crossing detection,
-  cooldown, alert history table; Dagster sensor + Telegram/Slack delivery
-- Lead-lag analysis: which market moves first around news events
-- LLM extraction: news/injury feeds -> structured events -> join to price moves
-- Embedding-based entity resolution for team/player names
-- Auto-generated daily market briefing from gold tables
-- Streaming ingestion: Polymarket WebSocket -> Kafka/Redpanda
-- BigQuery production target (dev/prod dbt split)
+## Next
+- More snapshots close to kickoff (an extra run per evening slate) so both sources are compared nearer the start
+- Calibration chart: when a source says 70 percent, does it happen 70 percent of the time?
+- Divergence alerts: a game whose sources differ by more than N points, sent to Slack or Telegram
+- AI written daily briefing from the gold tables, with every number checked against the data
+- Polymarket price history (CLOB) to backfill pre-kickoff prices for older games
+- More bookmaker regions and leagues if the Odds API quota allows
+
+## Later
+- Lead-lag: which source moves first after team news
+- Streaming ingestion from Polymarket's WebSocket
+- Dockerfile for local runs

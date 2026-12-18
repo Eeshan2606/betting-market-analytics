@@ -15,8 +15,8 @@ from ask_data import UnsafeSQL, UsageCap, run_query, validate_sql
 @pytest.mark.parametrize(
     "sql",
     [
-        "select * from gold.mart_world_cup_divergence",
-        "SELECT team FROM gold.mart_world_cup_divergence ORDER BY 1;",
+        "select * from gold.mart_games",
+        "SELECT team FROM gold.mart_games ORDER BY 1;",
         "with a as (select 1 as x) select * from a",
         "select 1 -- harmless comment",
     ],
@@ -30,9 +30,9 @@ def test_guard_allows_plain_selects(sql):
     [
         "",
         "   ",
-        "drop table gold.mart_world_cup_divergence",
-        "delete from gold.mart_world_cup_divergence",
-        "select 1; drop table gold.mart_world_cup_divergence",
+        "drop table gold.mart_games",
+        "delete from gold.mart_games",
+        "select 1; drop table gold.mart_games",
         "select 1; select 2",
         "copy (select 1) to '/tmp/out.csv'",
         "select * from read_csv('/etc/passwd')",
@@ -83,7 +83,7 @@ def test_connection_cannot_read_files(tiny_db, tmp_path):
 
 def test_schema_text_lists_gold_and_silver_but_not_bronze(tiny_db):
     text = ask_data.schema_text(tiny_db)
-    assert "gold.mart_world_cup_divergence" in text
+    assert "gold.mart_games" in text
     assert "silver.stg_demo" in text
     assert "secret_raw" not in text
 

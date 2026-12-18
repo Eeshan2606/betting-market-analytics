@@ -3,10 +3,14 @@ on: [push, pull_request]
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    env:
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+      RUNTIME__DLTHUB_TELEMETRY: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r dashboard/requirements.txt pytest==9.1.1
+          cache: pip
+      - run: pip install -r requirements.txt
       - run: pytest -q tests

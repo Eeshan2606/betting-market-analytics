@@ -36,13 +36,13 @@ dbt_project.prepare_if_dev()
 
 @asset(group_name="ingestion")
 def polymarket_raw() -> None:
-    """Snapshot active Polymarket markets into bronze."""
+    """Snapshot Polymarket game markets (upcoming and recently resolved) into bronze."""
     load_polymarket()
 
 
 @asset(group_name="ingestion")
 def bookmaker_odds_raw() -> None:
-    """Snapshot bookmaker odds into bronze. Quota-metered upstream."""
+    """Snapshot bookmaker match odds into bronze. 1 Odds API credit per league per run."""
     load_bookmaker_odds()
 
 
@@ -81,10 +81,12 @@ market_refresh = define_asset_job(
     },
 )
 
+# Local schedule when running `dagster dev`. The hosted refresh runs the same
+# job from GitHub Actions (.github/workflows/refresh.yml) at the same times.
 market_refresh_schedule = ScheduleDefinition(
     job=market_refresh,
-    cron_schedule="0 8,20 * * *",
-    execution_timezone="Europe/London",
+    cron_schedule="40 10,17,23 * * *",
+    execution_timezone="UTC",
 )
 
 defs = Definitions(

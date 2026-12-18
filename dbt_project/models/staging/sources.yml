@@ -4,8 +4,10 @@ sources:
   - name: bronze
     schema: bronze
     tables:
+      - name: polymarket_game_markets
+        description: One row per Polymarket moneyline market per snapshot (dlt, append).
       - name: bookmaker_odds
+        description: One row per bookmaker event per snapshot from The Odds API (dlt, append).
       - name: bookmaker_odds__bookmakers
       - name: bookmaker_odds__bookmakers__markets
       - name: bookmaker_odds__bookmakers__markets__outcomes
-      - name: polymarket_markets

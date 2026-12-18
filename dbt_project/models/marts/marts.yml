@@ -1,14 +1,40 @@
 version: 2
 
 models:
-  - name: mart_world_cup_divergence
-    description: Daily DraftKings vs Polymarket World Cup winner probabilities with vig removed and divergence computed.
+  - name: mart_game_probabilities
+    description: Every snapshot of both sources for every matched game, margin-free, one row per game, source, snapshot and side.
     columns:
-      - name: team
+      - name: game_id
         tests: [not_null]
-      - name: draftkings_prob
+      - name: source
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['Bookmakers', 'Polymarket']
+      - name: side
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['home', 'away', 'draw']
+      - name: probability
         tests: [not_null]
-      - name: polymarket_prob
-        tests: [not_null]
-      - name: divergence
-        tests: [not_null]
+
+  - name: mart_games
+    description: One row per matched game with both sources' last pre-kickoff probabilities, the gap between them, the result and Brier scores.
+    columns:
+      - name: game_id
+        tests: [not_null, unique]
+      - name: status
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['upcoming', 'awaiting result', 'final']
+
+  - name: mart_accuracy
+    description: Brier score and favourite hit rate per league for bookmakers and Polymarket, over finished games.
+    columns:
+      - name: league_name
+        tests: [not_null, unique]
+
+  - name: mart_match_quality
+    description: Upcoming games per source and how many were matched, with unmatched names for review.

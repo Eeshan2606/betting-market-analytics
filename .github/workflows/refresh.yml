@@ -1,0 +1,70 @@
+name: refresh data
+
+# Runs the Dagster job three times a day, so each game gets at least one
+# snapshot from both sources before kickoff. The warehouse (one DuckDB file)
+# lives as an asset on the "data" release, not in git history; the hosted app
+# downloads the latest copy.
+
+on:
+  schedule:
+    - cron: "40 10,17,23 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-data
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WAREHOUSE_PATH: ${{ github.workspace }}/data/warehouse.duckdb
+      DAGSTER_HOME: ${{ github.workspace }}/.dagster_home
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+      RUNTIME__DLTHUB_TELEMETRY: "false"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Restore the latest warehouse
+        run: |
+          mkdir -p data "$DAGSTER_HOME"
+          gh release download data --pattern warehouse.duckdb --dir data \
+            || echo "No warehouse published yet: starting a fresh one."
+
+      - name: Prepare dbt manifest
+        run: dbt parse --project-dir dbt_project --profiles-dir dbt_project
+
+      - name: Run the pipeline (Dagster job market_refresh)
+        env:
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
+        run: dagster job execute -m orchestration.definitions -j market_refresh
+
+      - name: Summary
+        run: |
+          python - <<'PY'
+          import duckdb, os
+          c = duckdb.connect(os.environ["WAREHOUSE_PATH"], read_only=True)
+          print(c.sql("select status, count(*) games from gold.mart_games group by 1 order by 1"))
+          print(c.sql("select * from gold.mart_match_quality order by league"))
+          print(c.sql("select * from gold.mart_accuracy"))
+          PY
+
+      - name: Publish the warehouse
+        run: |
+          gh release view data >/dev/null 2>&1 || gh release create data \
+            --title "Latest data" --latest=false \
+            --notes "DuckDB warehouse refreshed by the scheduled pipeline. Data, not a code release."
+          gh release upload data data/warehouse.duckdb --clobber

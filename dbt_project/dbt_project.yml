@@ -1,16 +1,24 @@
 name: betting_market_analytics
-version: "1.0.0"
+version: "2.0.0"
 profile: betting_market_analytics
 
 model-paths: ["models"]
 test-paths: ["tests"]
 macro-paths: ["macros"]
+seed-paths: ["seeds"]
 
 models:
   betting_market_analytics:
     staging:
       +materialized: view
       +schema: silver
+    intermediate:
+      +materialized: table
+      +schema: silver
     marts:
       +materialized: table
       +schema: gold
+
+seeds:
+  betting_market_analytics:
+    +schema: silver

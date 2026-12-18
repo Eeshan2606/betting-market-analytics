@@ -1,10 +1,10 @@
-"""Market intelligence dashboard over the gold and silver layers.
+"""Bookmakers vs Polymarket: a daily comparison of two ways of pricing the same games.
 
-Read-only DuckDB connection: never contends with the pipeline's write lock.
+Reads the gold layer of the warehouse with read-only connections, so it never
+blocks the pipeline. See README.md for how the data is built.
 """
 
 import os
-from pathlib import Path
 
 import duckdb
 import pandas as pd
@@ -12,194 +12,238 @@ import plotly.express as px
 import streamlit as st
 
 import ask_data
+import data_source
 
-ROOT = Path(__file__).resolve().parents[1]
+st.set_page_config(page_title="Bookmakers vs Polymarket", page_icon="📊", layout="wide")
 
-
-def resolve_db_path() -> Path:
-    """Live warehouse if it exists, else the committed snapshot used for hosting."""
-    override = os.environ.get("BETTING_DB_PATH")
-    if override:
-        return Path(override)
-    live = ROOT / "data" / "warehouse.duckdb"
-    return live if live.exists() else ROOT / "snapshot" / "warehouse.duckdb"
+SOURCE_COLORS = {"Bookmakers": "#4dabf7", "Polymarket": "#e8590c"}
 
 
-DB_PATH = resolve_db_path()
-
-st.set_page_config(
-    page_title="Betting Market Intelligence",
-    page_icon="📊",
-    layout="wide",
-)
+@st.cache_resource(ttl=600)
+def warehouse() -> tuple[str, str]:
+    path, origin = data_source.resolve()
+    return str(path), origin
 
 
-@st.cache_data(ttl=300)
-def query(sql: str) -> pd.DataFrame:
-    with duckdb.connect(str(DB_PATH), read_only=True) as con:
+try:
+    DB_PATH, DB_ORIGIN = warehouse()
+except data_source.NoData:
+    st.title("Bookmakers vs Polymarket")
+    st.info("The first scheduled data refresh has not finished yet. Check back in a few minutes.")
+    st.stop()
+
+
+@st.cache_data(ttl=600)
+def query(sql: str, path: str, mtime: float) -> pd.DataFrame:
+    with duckdb.connect(path, read_only=True) as con:
+        con.execute("set TimeZone = 'UTC'")  # never the server's local zone
         return con.sql(sql).df()
 
 
-# ---------- data ----------
+def q(sql: str) -> pd.DataFrame:
+    return query(sql, DB_PATH, os.path.getmtime(DB_PATH))
 
-divergence = query("""
-    select * from gold.mart_world_cup_divergence
-    order by snapshot_date, team
-""")
 
-poly_history = query("""
-    select snapshot_ts, world_cup_team as team, yes_price
-    from silver.stg_polymarket_markets
-    where world_cup_team is not null
-    order by snapshot_ts
-""")
+def pct(x) -> str:
+    return "" if pd.isna(x) else f"{x * 100:.0f}%"
 
-bookmaker_latest = query("""
-    with latest as (
-        select max(snapshot_ts) as ts
-        from silver.stg_bookmaker_odds
-        where sport_key = 'soccer_fifa_world_cup_winner'
-    )
-    select o.bookmaker, o.outcome_name as team, o.implied_probability
-    from silver.stg_bookmaker_odds o
-    join latest l on o.snapshot_ts = l.ts
-    where o.sport_key = 'soccer_fifa_world_cup_winner'
-      and o.market_type = 'outrights'
-""")
 
-health = query("""
-    select 'polymarket_markets' as source,
-           count(*) as rows,
-           max(snapshot_ts) as latest_snapshot
-    from bronze.polymarket_markets
-    union all
-    select 'bookmaker_odds',
-           count(*),
-           max(snapshot_ts)
-    from bronze.bookmaker_odds
-""")
+def three_way(row, prefix: str) -> str:
+    parts = [pct(row[f"{prefix}_home"])]
+    if not pd.isna(row[f"{prefix}_draw"]):
+        parts.append(pct(row[f"{prefix}_draw"]))
+    parts.append(pct(row[f"{prefix}_away"]))
+    return " / ".join(parts)
 
-latest_date = divergence["snapshot_date"].max()
-latest = divergence[divergence["snapshot_date"] == latest_date]
+
+games = q("select * from gold.mart_games")
+accuracy = q(
+    "select * from gold.mart_accuracy order by "
+    "list_position(['NBA', 'NFL', 'Premier League', 'La Liga', 'All leagues'], league_name)"
+)
+if games.empty:
+    st.title("Bookmakers vs Polymarket")
+    st.info("No matched games yet. The pipeline needs one or two refreshes to collect data.")
+    st.stop()
+
+data_as_of = pd.Timestamp(games["data_as_of"].max())
+upcoming = games[games["status"] == "upcoming"].copy()
+finished = games[games["status"] == "final"].copy()
+overall = accuracy[accuracy["league_name"] == "All leagues"]
 
 # ---------- header ----------
 
-st.title("Betting Market Intelligence")
+st.title("Bookmakers vs Polymarket")
 st.caption(
-    "DraftKings vs Polymarket: FIFA World Cup 2026 winner market. "
-    "Bookmaker probabilities are vig-normalized for fair comparison. "
-    "Snapshots collected twice daily by an automated pipeline."
+    "Sportsbooks and Polymarket price the same games every day. This app collects both "
+    "three times a day for the NBA, NFL, Premier League and La Liga, removes the bookmaker "
+    "margin so the numbers compare fairly, and scores which one forecast better once results "
+    f"are in. Data as of {data_as_of:%d %b %Y, %H:%M} UTC."
 )
 
 k1, k2, k3, k4 = st.columns(4)
-top_div = latest.loc[latest["abs_divergence"].idxmax()]
-k1.metric("Latest snapshot", pd.Timestamp(latest_date).strftime("%d %b %Y"))
-k2.metric("Teams tracked", f"{latest['team'].nunique()}")
-k3.metric(
-    "Largest divergence",
-    f"{top_div['abs_divergence'] * 100:.1f} pts",
-    help=f"{top_div['team']}: bookmaker vs prediction market",
-)
-k4.metric(
-    "Avg bookmaker margin (vig share)",
-    f"{latest['vig_share'].mean() * 100:.1f} pts",
-    help="Mean probability inflation removed during normalization",
-)
+k1.metric("Upcoming games tracked", f"{len(upcoming)}")
+if not upcoming.empty:
+    top = upcoming.loc[upcoming["max_abs_gap"].idxmax()]
+    k2.metric("Biggest disagreement now", f"{top['max_abs_gap'] * 100:.1f} pts", help=top["game"])
+else:
+    k2.metric("Biggest disagreement now", "n/a")
+scored = int(overall["games_scored"].iloc[0]) if not overall.empty else 0
+k3.metric("Finished games scored", f"{scored}")
+if scored:
+    row = overall.iloc[0]
+    k4.metric(
+        "More accurate so far",
+        row["more_accurate"],
+        help=f"Brier score, lower is better. Bookmakers {row['brier_bookmakers']:.3f}, "
+        f"Polymarket {row['brier_polymarket']:.3f}",
+    )
+else:
+    k4.metric("More accurate so far", "n/a")
 
 st.divider()
 
-# ---------- section 1: the market right now ----------
+# ---------- where they disagree ----------
 
-st.subheader("The market right now")
-c1, c2 = st.columns([3, 2])
-
-melted = latest.melt(
-    id_vars="team",
-    value_vars=["draftkings_prob", "polymarket_prob"],
-    var_name="source",
-    value_name="probability",
+st.subheader("Where they disagree")
+st.caption(
+    "Upcoming games, sorted by the largest gap between the two sources on any outcome. "
+    "Probabilities are shown as home / draw / away (no draw for NBA and NFL)."
 )
-melted["source"] = melted["source"].map(
-    {"draftkings_prob": "DraftKings (vig-normalized)", "polymarket_prob": "Polymarket"}
-)
-fig = px.bar(
-    melted.sort_values("probability", ascending=False),
-    x="team",
-    y="probability",
-    color="source",
-    barmode="group",
-    color_discrete_sequence=["#4dabf7", "#e8590c"],
-    labels={"probability": "Implied probability", "team": ""},
-)
-fig.update_layout(yaxis_tickformat=".0%", legend_title="")
-c1.plotly_chart(fig, use_container_width=True)
-
-table = latest.sort_values("abs_divergence", ascending=False)[
-    ["team", "draftkings_prob", "polymarket_prob", "divergence"]
-]
-c2.dataframe(
-    table.style.format(
+leagues = sorted(games["league_name"].dropna().unique())
+chosen = st.multiselect("Leagues", leagues, default=leagues)
+view = upcoming[upcoming["league_name"].isin(chosen)].sort_values("max_abs_gap", ascending=False)
+if view.empty:
+    st.info("No upcoming matched games for these leagues right now.")
+else:
+    table = pd.DataFrame(
         {
-            "draftkings_prob": "{:.1%}",
-            "polymarket_prob": "{:.1%}",
-            "divergence": "{:+.2%}",
+            "Kickoff (UTC)": pd.to_datetime(view["kickoff"]).dt.strftime("%a %d %b %H:%M"),
+            "League": view["league_name"],
+            "Game (home vs away)": view["game"],
+            "Bookmakers": view.apply(three_way, axis=1, prefix="bookmakers"),
+            "Polymarket": view.apply(three_way, axis=1, prefix="polymarket"),
+            "Biggest gap (pts)": (view["max_abs_gap"] * 100).round(1),
         }
-    ),
-    use_container_width=True,
-    hide_index=True,
+    )
+    st.dataframe(table, width="stretch", hide_index=True)
+
+# ---------- who forecasts better ----------
+
+st.subheader("Who forecasts better")
+st.caption(
+    "Each finished game is scored with the Brier score: the squared error between each "
+    "source's last pre-kickoff probabilities and what actually happened (0 is perfect, "
+    "lower is better). Only games priced by both sources before kickoff count."
 )
-
-# ---------- section 2: movement over time ----------
-
-st.subheader("Price movement")
-teams = sorted(poly_history["team"].dropna().unique())
-default_teams = list(
-    latest.sort_values("polymarket_prob", ascending=False)["team"].head(4)
-)
-selected = st.multiselect("Teams", teams, default=default_teams)
-
-if selected:
-    hist = poly_history[poly_history["team"].isin(selected)]
-    fig2 = px.line(
-        hist,
-        x="snapshot_ts",
-        y="yes_price",
-        color="team",
-        markers=True,
-        labels={"yes_price": "Polymarket implied probability", "snapshot_ts": ""},
+if not scored:
+    st.info("No finished games scored yet. Results arrive a few hours after each game.")
+else:
+    if scored < 100:
+        st.warning(
+            f"Early days: {scored} games scored so far. With this few games the ranking can "
+            "still flip; it becomes meaningful after a few hundred."
+        )
+    by_league = accuracy.melt(
+        id_vars=["league_name", "games_scored"],
+        value_vars=["brier_bookmakers", "brier_polymarket"],
+        var_name="source",
+        value_name="brier",
     )
-    fig2.update_layout(yaxis_tickformat=".0%", legend_title="")
-    st.plotly_chart(fig2, use_container_width=True)
-    st.caption(
-        "Polymarket snapshots (higher frequency than the daily divergence grain). "
-        "History deepens with every pipeline run."
+    by_league["source"] = by_league["source"].map(
+        {"brier_bookmakers": "Bookmakers", "brier_polymarket": "Polymarket"}
     )
-
-# ---------- section 3: across bookmakers ----------
-
-st.subheader("Across bookmakers")
-if not bookmaker_latest.empty:
-    pivot_teams = list(
-        latest.sort_values("polymarket_prob", ascending=False)["team"].head(6)
-    )
-    bm = bookmaker_latest[bookmaker_latest["team"].isin(pivot_teams)]
-    fig3 = px.bar(
-        bm,
-        x="team",
-        y="implied_probability",
-        color="bookmaker",
+    c1, c2 = st.columns([3, 2])
+    fig = px.bar(
+        by_league,
+        x="league_name",
+        y="brier",
+        color="source",
         barmode="group",
-        labels={"implied_probability": "Raw implied probability", "team": ""},
+        color_discrete_map=SOURCE_COLORS,
+        labels={"league_name": "", "brier": "Average Brier score (lower is better)"},
     )
-    fig3.update_layout(yaxis_tickformat=".0%", legend_title="")
-    st.plotly_chart(fig3, use_container_width=True)
-    st.caption(
-        "Raw (pre-normalization) probabilities: differences between books "
-        "reflect both opinion and margin."
+    fig.update_layout(legend_title="")
+    c1.plotly_chart(fig, width="stretch")
+    c2.dataframe(
+        accuracy.rename(
+            columns={
+                "league_name": "League",
+                "games_scored": "Games",
+                "brier_bookmakers": "Brier: bookmakers",
+                "brier_polymarket": "Brier: Polymarket",
+                "favourite_won_bookmakers": "Favourite won: bookmakers",
+                "favourite_won_polymarket": "Favourite won: Polymarket",
+                "more_accurate": "More accurate",
+            }
+        ),
+        width="stretch",
+        hide_index=True,
     )
 
+# ---------- one game ----------
 
-# ---------- section 4: ask the data ----------
+st.subheader("One game over time")
+ordered = pd.concat(
+    [upcoming.sort_values("kickoff"), games[games["status"] != "upcoming"].sort_values("kickoff", ascending=False)]
+)
+labels = {
+    r.game_id: f"{r.league_name}: {r.game} ({pd.Timestamp(r.kickoff):%d %b}, {r.status})"
+    for r in ordered.itertuples()
+}
+game_id = st.selectbox("Game", list(labels), format_func=labels.get)
+history = q(
+    "select snapshot_ts, source, outcome, probability from gold.mart_game_probabilities "
+    f"where game_id = '{game_id.replace(chr(39), '')}' order by snapshot_ts"
+)
+picked = games[games["game_id"] == game_id].iloc[0]
+if history.empty:
+    st.info("No snapshots for this game yet.")
+else:
+    fig2 = px.line(
+        history,
+        x="snapshot_ts",
+        y="probability",
+        color="outcome",
+        line_dash="source",
+        markers=True,
+        labels={"snapshot_ts": "", "probability": "Probability (margin removed)"},
+    )
+    fig2.add_vline(x=pd.Timestamp(picked["kickoff"]), line_dash="dot", line_color="grey")
+    fig2.update_layout(yaxis_tickformat=".0%", legend_title="")
+    st.plotly_chart(fig2, width="stretch")
+    note = "Dotted line: kickoff. Solid and dashed lines are the two sources."
+    if picked["status"] == "final":
+        note += f" Result: {picked['result']} ({picked['score']})."
+    st.caption(note)
+
+# ---------- recent results ----------
+
+st.subheader("Recent results")
+if finished.empty:
+    st.info("No results yet.")
+else:
+    recent = finished.sort_values("kickoff", ascending=False).head(30)
+
+    def prob_of_result(row, prefix):
+        return row[f"{prefix}_{row['result_side']}"]
+
+    st.dataframe(
+        pd.DataFrame(
+            {
+                "Kickoff (UTC)": pd.to_datetime(recent["kickoff"]).dt.strftime("%d %b %H:%M"),
+                "League": recent["league_name"],
+                "Game": recent["game"],
+                "Result": recent["result"] + " (" + recent["score"].fillna("") + ")",
+                "Bookmakers gave it": recent.apply(prob_of_result, axis=1, prefix="bookmakers").map(pct),
+                "Polymarket gave it": recent.apply(prob_of_result, axis=1, prefix="polymarket").map(pct),
+            }
+        ),
+        width="stretch",
+        hide_index=True,
+    )
+
+# ---------- ask the data ----------
 
 MAX_SESSION_CALLS = 10
 
@@ -209,7 +253,7 @@ def usage_cap() -> ask_data.UsageCap:
     return ask_data.UsageCap(per_day=180)
 
 
-@st.cache_resource
+@st.cache_resource(ttl=3600)
 def schema_for_prompt(path: str) -> str:
     return ask_data.schema_text(path)
 
@@ -245,13 +289,16 @@ st.subheader("Ask the data")
 st.caption(
     "AI can write SQL that runs fine but answers the wrong question, so here it only drafts "
     "the query. You read it, edit it if needed, and nothing runs until you approve. Access is "
-    "read only, so even a bad query cannot change the data. Try: Which three teams have the "
-    "biggest gap between DraftKings and Polymarket?"
+    "read only, so even a bad query cannot change the data. Try: Which upcoming NBA games do "
+    "the two sources disagree on most?"
 )
 
 assistant = get_assistant()
 if assistant is None:
-    st.info("This feature needs an LLM_API_KEY (free Groq key) or an ANTHROPIC_API_KEY. The rest of the dashboard works without it.")
+    st.info(
+        "This feature needs an LLM_API_KEY (free Groq key) or an ANTHROPIC_API_KEY. "
+        "The rest of the dashboard works without it."
+    )
 else:
     question = st.text_input("Your question", max_chars=300, key="ask_question")
     if st.button("Write the SQL") and question.strip():
@@ -259,7 +306,7 @@ else:
         if take_call():
             try:
                 with st.spinner("Writing the query..."):
-                    proposal = assistant.propose(question, schema_for_prompt(str(DB_PATH)))
+                    proposal = assistant.propose(question, schema_for_prompt(DB_PATH))
                 st.session_state["proposal"] = proposal
                 st.session_state["question_asked"] = question
                 st.session_state["sql_editor"] = proposal.sql
@@ -284,9 +331,7 @@ else:
                     answer = ""
                     if take_call():
                         try:
-                            answer = assistant.summarise(
-                                st.session_state["question_asked"], sql_text, df
-                            )
+                            answer = assistant.summarise(st.session_state["question_asked"], sql_text, df)
                         except Exception as exc:
                             answer = f"(Could not write a summary: {type(exc).__name__})"
                     st.session_state["result"] = (df, answer)
@@ -295,27 +340,36 @@ else:
         df, answer = st.session_state["result"]
         if answer:
             st.success(answer)
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.dataframe(df, width="stretch", hide_index=True)
         if len(df) >= ask_data.MAX_ROWS:
             st.caption(f"Showing the first {ask_data.MAX_ROWS} rows.")
 
-# ---------- section 5: pipeline health ----------
+# ---------- pipeline health ----------
 
 st.divider()
 st.subheader("Pipeline health")
+quality = q("select * from gold.mart_match_quality order by league")
+snapshots = q(
+    "select 'Polymarket' as source, count(distinct snapshot_ts) as snapshots, max(snapshot_ts) as latest "
+    "from silver.stg_polymarket_outcomes "
+    "union all select 'Bookmakers', count(distinct snapshot_ts), max(snapshot_ts) from silver.stg_bookmaker_odds"
+)
 h1, h2 = st.columns(2)
-for col, (_, row) in zip((h1, h2), health.iterrows()):
-    col.metric(
-        f"bronze.{row['source']}",
-        f"{int(row['rows']):,} rows",
-        help=f"Latest snapshot: {row['latest_snapshot']}",
-    )
-if DB_PATH.parent.name == "snapshot":
-    st.caption(
-        "Bronze layer row counts. This hosted demo runs on a frozen snapshot of the "
-        "data; the pipeline itself refreshes on 08:00 / 20:00 scheduled runs."
-    )
-else:
-    st.caption(
-        "Bronze layer row counts. Data refreshes on the 08:00 / 20:00 scheduled runs."
-    )
+h1.dataframe(snapshots, width="stretch", hide_index=True)
+h2.dataframe(
+    quality.rename(
+        columns={
+            "league": "League",
+            "bookmaker_games": "Bookmaker games",
+            "polymarket_games": "Polymarket games",
+            "matched_games": "Matched",
+            "unmatched_bookmaker_games": "Not matched (for review)",
+        }
+    ),
+    width="stretch",
+    hide_index=True,
+)
+st.caption(
+    f"Refreshed by a scheduled GitHub Action at 10:40, 17:40 and 23:40 UTC. Reading: {DB_ORIGIN}. "
+    "Unmatched games are listed by one source only, or need a team name override."
+)

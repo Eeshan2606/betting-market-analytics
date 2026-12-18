@@ -3,6 +3,7 @@ Groq key) or ANTHROPIC_API_KEY.
 
     python eval/run_eval.py
 
+Runs on the same data the app reads (see dashboard/data_source.py).
 For each question the model proposes SQL, the guard and database run it, and
 the rows are compared with the reference query. Prints a pass or fail line per
 question and a total. Costs a few cents.
@@ -18,7 +19,9 @@ sys.path.insert(0, str(ROOT / "dashboard"))
 
 import ask_data  # noqa: E402
 
-DB = ROOT / "snapshot" / "warehouse.duckdb"
+import data_source  # noqa: E402
+
+DB, _ = data_source.resolve()
 
 
 def flat(df):

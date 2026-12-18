@@ -61,20 +61,28 @@ _COMMENT_RE = re.compile(r"(--[^\n]*|/\*.*?\*/)", re.DOTALL)
 # What the model is told about the data. Column lists are read from the
 # database at run time, so only the meaning of the columns is written here.
 DOMAIN_NOTES = """\
-The data compares two sources for the FIFA World Cup 2026 winner market:
-DraftKings (a bookmaker) and Polymarket (a prediction market).
-- Probabilities are between 0 and 1. Show them as percentages in answers.
-- gold.mart_world_cup_divergence: one row per team per snapshot_date.
-  draftkings_prob is the bookmaker probability with the margin (vig) removed.
-  polymarket_prob is the Polymarket Yes price.
-  divergence = draftkings_prob - polymarket_prob (positive means DraftKings is
-  higher). abs_divergence is its absolute value. vig_share is the probability
-  inflation removed from the raw bookmaker odds.
-- silver.stg_bookmaker_odds: raw implied probabilities per bookmaker, per
-  outcome, per snapshot_ts. Use sport_key = 'soccer_fifa_world_cup_winner' and
-  market_type = 'outrights' for the winner market.
-- silver.stg_polymarket_markets: one row per Polymarket market per snapshot_ts.
-  world_cup_team is set only for World Cup winner markets.
+The data compares two sources pricing the same games: bookmakers (a consensus of
+US sportsbooks, margin removed) and Polymarket (a prediction market). Leagues:
+NBA, NFL, Premier League, La Liga. Probabilities are between 0 and 1; show them
+as percentages in answers.
+- gold.mart_games: one row per game. league_name, kickoff (timestamp, UTC), game
+  ('Home vs Away'), home_team, away_team, status ('upcoming', 'awaiting result',
+  'final'), result (winning team or 'Draw'), score. bookmakers_home/_draw/_away
+  and polymarket_home/_draw/_away are each source's last probabilities before
+  kickoff (draw is null for NBA and NFL). gap_home/gap_away/gap_draw =
+  bookmakers minus Polymarket. max_abs_gap is the largest absolute gap.
+  brier_bookmakers and brier_polymarket score finished games (lower is better).
+  bookmakers_favourite and polymarket_favourite are 'home', 'away' or 'draw';
+  result_side is the side that won.
+- gold.mart_accuracy: one row per league_name plus 'All leagues': games_scored,
+  brier_bookmakers, brier_polymarket, favourite_won_bookmakers,
+  favourite_won_polymarket (share of games the favourite won), more_accurate.
+- gold.mart_game_probabilities: every snapshot. game_id, source ('Bookmakers' or
+  'Polymarket'), snapshot_ts, side ('home', 'away', 'draw'), outcome (team name
+  or 'Draw'), probability. Join to gold.mart_games on game_id.
+- gold.mart_match_quality: per league, upcoming games listed by each source and
+  how many were matched.
+Prefer the gold tables. For "upcoming" use status = 'upcoming'.
 """
 
 SYSTEM_PROPOSE = (
@@ -162,11 +170,13 @@ def validate_sql(sql: str) -> str:
 
 def _connect(db_path: Path | str) -> duckdb.DuckDBPyConnection:
     """Read-only connection that cannot touch files or the network."""
-    return duckdb.connect(
+    con = duckdb.connect(
         str(db_path),
         read_only=True,
         config={"enable_external_access": False},
     )
+    con.execute("set TimeZone = 'UTC'")  # answers in UTC whatever the server zone
+    return con
 
 
 def schema_text(db_path: Path | str) -> str:

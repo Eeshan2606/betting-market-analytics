@@ -6,6 +6,19 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "dashboard"))
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+
+@pytest.fixture(scope="session")
+def fixture_warehouse(tmp_path_factory):
+    """Warehouse built by the real ingestion code and dbt from recorded responses."""
+    from pipeline_fixtures import build_fixture_warehouse
+
+    path = tmp_path_factory.mktemp("warehouse") / "warehouse.duckdb"
+    with pytest.MonkeyPatch.context() as mp:
+        build_fixture_warehouse(path, mp)
+    return path
 
 
 @pytest.fixture()
@@ -18,11 +31,8 @@ def tiny_db(tmp_path):
     con.execute("insert into bronze.secret_raw values ('do-not-leak')")
     con.execute("create view silver.stg_demo as select token as t from bronze.secret_raw")
     con.execute(
-        "create table gold.mart_world_cup_divergence as "
-        "select * from (values "
-        "(date '2026-07-08', 'Spain', 0.19, 0.18, 0.01, 0.01, 0.02), "
-        "(date '2026-07-08', 'France', 0.17, 0.20, -0.03, 0.03, 0.02)"
-        ") t(snapshot_date, team, draftkings_prob, polymarket_prob, divergence, abs_divergence, vig_share)"
+        "create table gold.mart_games as "
+        "select * from (values ('nba:1', 'NBA', 0.6, 0.55)) t(game_id, league_name, bookmakers_home, polymarket_home)"
     )
     con.close()
     return path

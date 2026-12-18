@@ -1,77 +1,77 @@
-"""Ingest bookmaker odds from The Odds API into the bronze layer.
+"""Snapshot bookmaker match odds (h2h) from The Odds API for the tracked leagues.
 
-Design notes:
-- The free tier allows 500 credits/month. Cost per call = markets x regions.
-  Each sport below requests 1 market x 2 regions = 2 credits per run.
-- Quota headers returned by the API are printed on every call so usage is
-  always visible in logs.
-- Each row is tagged with snapshot_ts; repeated runs build line-movement
-  history in the bronze layer.
-- soccer_fifa_world_cup_winner is an outrights (tournament winner) market,
-  directly comparable to Polymarket's "Will X win the World Cup" markets.
+Quota: one market and one region per league, so each run costs one credit per
+league. Remaining quota is printed on every call. If the key is missing or the
+quota is used up, the run logs it and carries on, so Polymarket data and the
+rest of the pipeline still refresh.
 """
 
 import os
 from datetime import datetime, timezone
+
 from pathlib import Path
-DB_PATH = Path(__file__).resolve().parents[1] / "data" / "warehouse.duckdb"
+
 import dlt
 import requests
 from dotenv import load_dotenv
 
+from ingestion.config import DB_PATH, LEAGUES
+
 load_dotenv()
 
 BASE_URL = "https://api.the-odds-api.com/v4/sports"
+REGIONS = "us"
+MARKET = "h2h"
 
-# sport_key -> market type to request
-SPORTS = {
-    "soccer_fifa_world_cup": "h2h",
-    "soccer_fifa_world_cup_winner": "outrights",
-    "tennis_atp_wimbledon": "h2h",
-    "tennis_wta_wimbledon": "h2h",
-}
-REGIONS = "uk,us"
+
+def get_odds(sport: str, api_key: str) -> requests.Response:
+    """Single place that touches the network, so tests can replace it."""
+    return requests.get(
+        f"{BASE_URL}/{sport}/odds",
+        params={"apiKey": api_key, "regions": REGIONS, "markets": MARKET, "oddsFormat": "decimal"},
+        timeout=30,
+    )
 
 
 @dlt.resource(name="bookmaker_odds", write_disposition="append")
-def bookmaker_odds():
-    api_key = os.environ["ODDS_API_KEY"]
-    snapshot_ts = datetime.now(timezone.utc).isoformat()
+def bookmaker_odds(now: datetime | None = None):
+    api_key = os.environ.get("ODDS_API_KEY")
+    if not api_key:
+        print("[odds_api] ODDS_API_KEY not set, skipping bookmaker odds")
+        return
+    snapshot_ts = (now or datetime.now(timezone.utc)).isoformat()
 
-    for sport, market in SPORTS.items():
-        url = f"{BASE_URL}/{sport}/odds"
-        params = {
-            "apiKey": api_key,
-            "regions": REGIONS,
-            "markets": market,
-            "oddsFormat": "decimal",
-        }
-        resp = requests.get(url, params=params, timeout=30)
-
+    for league, cfg in LEAGUES.items():
+        sport = cfg["odds_sport"]
+        resp = get_odds(sport, api_key)
+        if resp.status_code in (401, 429):
+            print(f"[odds_api] stopping: {resp.status_code} (key invalid or quota used up)")
+            return
         if resp.status_code in (404, 422):
-            print(f"[odds_api] skipping {sport}: {resp.status_code} {resp.text[:120]}")
+            print(f"[odds_api] skipping {sport}: {resp.status_code}")
             continue
         resp.raise_for_status()
-
-        used = resp.headers.get("x-requests-used", "?")
-        remaining = resp.headers.get("x-requests-remaining", "?")
-        print(f"[odds_api] {sport} ({market}): quota used={used}, remaining={remaining}")
-
+        print(
+            f"[odds_api] {league}: quota used={resp.headers.get('x-requests-used', '?')}, "
+            f"remaining={resp.headers.get('x-requests-remaining', '?')}"
+        )
         for event in resp.json():
             event["snapshot_ts"] = snapshot_ts
+            event["league"] = league
             event["sport_key_requested"] = sport
-            event["market_requested"] = market
+            event["market_requested"] = MARKET
             yield event
 
 
-def run() -> None:
+def run(now: datetime | None = None, db_path=None) -> None:
+    db_path = Path(db_path or DB_PATH)
     pipeline = dlt.pipeline(
         pipeline_name="betting_markets",
-        destination=dlt.destinations.duckdb(str(DB_PATH)),
+        destination=dlt.destinations.duckdb(str(db_path)),
         dataset_name="bronze",
+        pipelines_dir=str(db_path.parent / ".dlt_pipelines"),
     )
-    load_info = pipeline.run(bookmaker_odds())
-    print(load_info)
+    print(pipeline.run(bookmaker_odds(now)))
 
 
 if __name__ == "__main__":
