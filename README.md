@@ -84,6 +84,7 @@ Neither source has a fixed daily update: prices move continuously, and the most 
 |---|---|
 | Trigger | An external scheduler (cron-job.org) starts the workflow at :07 every hour through the GitHub API. GitHub's own scheduler, which can start small repositories' runs hours late, is kept only as a backup every three hours. |
 | Quota | A simulated month of hourly runs uses about 245 of the 500 free Odds API credits, and about 435 in a worst case with games every day in every league. A guard stops sportsbook fetches at 470 credits a month, or when fewer than 20 remain. Polymarket, GitHub Actions, storage and hosting are free. |
+| Always available | Free Streamlit apps sleep after 12 hours without visitors, so every third hour the workflow opens the dashboard in a headless browser (`scripts/keep_app_awake.py`), clicking the wake-up button if needed. |
 | Monitoring | GitHub emails on any failed run. The dashboard shows a warning if the data is more than three hours old. Every Monday the pipeline publishes `docs/pipeline_status.md`, a short status page that also keeps the repository active. |
 | Storage | The warehouse is a single DuckDB file published as a release asset (not committed to git); the dashboard downloads the latest copy. |
 
