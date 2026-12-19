@@ -24,6 +24,23 @@ def test_nickname_and_full_name_match_with_correct_sides(con):
     assert row[1] == pytest.approx(0.65, abs=1e-6)
 
 
+def test_both_sources_are_judged_from_the_same_run(con):
+    # A later Polymarket-only snapshot moved Thunder to 0.80. There was no
+    # bookmaker price at that time, so the comparison must keep the pair from
+    # the 12:00 run (0.65), taken seconds apart.
+    row = con.execute(
+        "select polymarket_home, pairing_gap_seconds, polymarket_snapshot_ts = bookmakers_snapshot_ts "
+        "from gold.mart_games where game_id = 'nba:1477085'"
+    ).fetchone()
+    assert row[0] == pytest.approx(0.65, abs=1e-6)
+    assert row[1] < 60
+    history = con.execute(
+        "select count(distinct snapshot_ts) from gold.mart_game_probabilities "
+        "where game_id = 'nba:1477085' and source = 'Polymarket'"
+    ).fetchone()[0]
+    assert history == 2  # the extra run still feeds the chart
+
+
 def test_override_model_matches_renamed_club(con):
     assert con.execute(
         "select count(*) from gold.mart_games where game = 'Sevilla vs Racing Santander'"
@@ -100,7 +117,8 @@ def test_quota_exhausted_stops_cleanly(monkeypatch):
 
     monkeypatch.setenv("ODDS_API_KEY", "k")
     monkeypatch.setattr(odds_api, "get_odds", lambda sport, key: Resp())
-    assert list(odds_api.bookmaker_odds()) == []
+    rows = list(odds_api.bookmaker_odds(db_path="/nonexistent/warehouse.duckdb"))
+    assert len(rows) == 1  # only the fetch log entry, then it stops
 
 
 def _dbt_parse():

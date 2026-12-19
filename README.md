@@ -48,10 +48,10 @@ Polymarket ───┐                                                  ┌─ 
 Sportsbooks ──┘   (raw)     (standard  (same game in   (accuracy) └─ Ask the data
                              format)    both sources)
 
-Runs automatically in the cloud, several times a day, timed before kickoffs.
+Runs automatically in the cloud every hour; sportsbook odds are collected just before kickoffs.
 ```
 
-1. **Collect.** Every run takes a snapshot of each upcoming game from both sources, plus recently finished games. Snapshots are kept, so the history grows with every run. *(dlt, into a DuckDB warehouse)*
+1. **Collect.** Every hourly run takes a snapshot of each upcoming game from both sources, plus recently finished games. Snapshots are kept, so the history grows with every run. *(dlt, into a DuckDB warehouse)*
 2. **Clean into one format.** Polymarket lists basketball and American football games as one two-team market, but football as three separate Yes/No markets (home win, draw, away win). Both are converted into one standard shape: one row per possible outcome. *(dbt, silver layer)*
 3. **Remove the margin.** Each sportsbook's probabilities are scaled so they add up to exactly 100 percent, then averaged across sportsbooks into a single consensus. Polymarket prices are treated the same way, so both sources are compared on equal terms.
 4. **Match the same game.** The two sources name teams differently, for example "Thunder" and "Oklahoma City Thunder", or "RCD Espanyol de Barcelona" and "Espanyol". Games are paired when they are in the same league, kick off within three hours of each other and have matching team names. Names are standardised first, compared as whole words (so "Nets" can never match "Hornets"), then scored for similarity. Rare cases are handled in a small overrides list (`models/intermediate/team_name_overrides.sql`). Anything that cannot be matched is listed for review, and an automatic check raises a warning if matching quality drops. *(entity resolution in `int_game_matches`)*
@@ -74,18 +74,18 @@ Safeguards, all tested: only a single read-only `SELECT` statement is accepted; 
 
 ## Schedule and running cost
 
-Neither source has a fixed daily update: prices move continuously, and the most informative price is the one just before kickoff. So the schedule follows the kickoff calendar (times in UTC):
+Neither source has a fixed daily update: prices move continuously, and the most informative price is the one just before kickoff (the closing line). So the pipeline runs **every hour** and decides on each run what is worth collecting:
 
-| Time | Before | Sources |
-|---|---|---|
-| 11:17 | European football from 12:30 | Both |
-| 17:17 | NFL Sundays (18:00) and evening football (19:45 to 20:00) | Both |
-| 23:17 | NBA tip-offs (from 00:00) and late NFL | Both |
-| 05:47, 14:47, 20:47 | Extra price history and faster results | Polymarket only |
+- **Polymarket** is collected on every run. It is free, and the hourly history feeds the movement chart and picks up results quickly.
+- **Sportsbook odds** are collected for a league only when one of its games kicks off within the next two hours (at most once every 100 minutes), plus at least once a day as a baseline. Every fetch is logged with the reason and the credits left.
+- **Fair timing.** Both sources are always judged on prices taken in the same run, seconds apart, so neither side gets a fresher price.
 
-- **Cost: zero.** Sportsbook data uses about 370 of the 500 free monthly credits from The Odds API (4 leagues, 3 runs a day). Polymarket, GitHub Actions, the warehouse storage and the dashboard hosting are free.
-- **Reliability.** Runs avoid the top of the hour, when the scheduler is busiest. A delayed run does no harm, because each game is judged on the last snapshot taken before kickoff. Every Monday the pipeline publishes `docs/pipeline_status.md`, a short status page that also keeps the schedule active.
-- **Storage.** The warehouse is a single DuckDB file published as a release asset (not committed to git), and the dashboard downloads the latest copy.
+| | |
+|---|---|
+| Trigger | An external scheduler (cron-job.org) starts the workflow at :07 every hour through the GitHub API. GitHub's own scheduler, which can start small repositories' runs hours late, is kept only as a backup every three hours. |
+| Quota | A simulated month of hourly runs uses about 245 of the 500 free Odds API credits, and about 435 in a worst case with games every day in every league. A guard stops sportsbook fetches at 470 credits a month, or when fewer than 20 remain. Polymarket, GitHub Actions, storage and hosting are free. |
+| Monitoring | GitHub emails on any failed run. The dashboard shows a warning if the data is more than three hours old. Every Monday the pipeline publishes `docs/pipeline_status.md`, a short status page that also keeps the repository active. |
+| Storage | The warehouse is a single DuckDB file published as a release asset (not committed to git); the dashboard downloads the latest copy. |
 
 ## Testing and data quality
 
@@ -112,7 +112,7 @@ In production, dbt checks on every run that probabilities are valid, that each g
 ## Design decisions
 
 - **One DuckDB file instead of a database server.** It works the same on a laptop and in the cloud and costs nothing. The trade-off is one writer at a time, so pipeline steps run in sequence and the dashboard only reads.
-- **Judge on the last pre-kickoff price.** This keeps the comparison fair. The trade-off is that a snapshot can be a few hours before kickoff, for both sources equally.
+- **Judge both sources from the same run, just before kickoff.** Prices are paired from the same hourly run, so neither source benefits from fresher information. With kickoff-aware fetching this is usually within two hours of the start.
 - **Results from settled markets.** This avoids a paid results feed. Games with an unclear settlement are excluded rather than guessed.
 - **Human approval for AI-written queries.** It costs one click and is what makes the pattern safe to use on real business data.
 - **Warnings rather than failures for matching quality.** A new team name should not stop the whole pipeline. It should be flagged and fixed.
@@ -120,13 +120,13 @@ In production, dbt checks on every run that probabilities are valid, that each g
 ## Limitations
 
 - **Early sample.** Accuracy rankings become meaningful after a few hundred games. The dashboard says so until then.
-- **Snapshot timing.** Prices are captured several times a day, not at the exact moment of kickoff.
+- **Snapshot timing.** Prices are captured up to two hours before kickoff, not at the exact moment of kickoff.
 - **US sportsbooks only.** The free data plan covers one region, so the consensus reflects US sportsbooks.
 - **Settlement risk.** Results rely on Polymarket's settlement, which is rarely but occasionally disputed.
 
 ## Roadmap
 
-See `docs/backlog.md`. Next steps: snapshots closer to kickoff, a calibration chart (when a source says 70 percent, does it happen 70 percent of the time?), alerts when the two sources disagree sharply, and a short daily written briefing.
+See `docs/backlog.md`. Next steps: a calibration chart (when a source says 70 percent, does it happen 70 percent of the time?), alerts when the two sources disagree sharply, and a short daily written briefing.
 
 ## Project history
 

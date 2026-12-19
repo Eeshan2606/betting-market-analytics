@@ -1,26 +1,26 @@
 name: refresh data
 
-# Runs the Dagster job on GitHub's servers, so it keeps going when no laptop is on.
+# Runs the Dagster job on GitHub's servers every hour, so it keeps going when
+# no laptop is on.
 #
-# Timing. Neither source has a daily update: prices move all the time, and the
-# most informative price is the one just before kickoff (the closing line). So
-# the three full runs sit shortly before each day's kickoff clusters (UTC):
-#   11:17  before European football from 12:30
-#   17:17  before NFL Sundays (18:00) and evening football (19:45 to 20:00)
-#   23:17  before NBA tip-offs (from 00:00) and late NFL (about 01:15)
-# Full runs cost 4 Odds API credits (one per league): 3 a day is about 370 of
-# the 500 free credits a month. Polymarket is free, so three extra runs collect
-# Polymarket only, for price history and faster results.
-# Minutes avoid :00, when GitHub delays scheduled runs most. A late run is
-# harmless: games are judged on each source's last snapshot before kickoff.
+# Triggers. GitHub's own scheduler can start runs hours late for small public
+# repositories, so the main trigger is an external scheduler (cron-job.org)
+# that calls this workflow at :07 every hour through the GitHub API
+# (workflow_dispatch). GitHub's schedule below is a backup in case that ever
+# stops. Extra or overlapping runs are harmless: runs queue one at a time, and
+# each run decides for itself what is worth fetching.
+#
+# What each run does. Polymarket is always collected (free). Bookmaker odds
+# are collected per league only when that league has a kickoff in the next two
+# hours (capturing the closing line), or once a day as a baseline, within a
+# monthly budget below the 500 free Odds API credits. See ingestion/odds_api.py.
 #
 # The warehouse (one DuckDB file) lives on the "data" release, not in git
 # history; the hosted app downloads the latest copy.
 
 on:
   schedule:
-    - cron: "17 11,17,23 * * *"   # full: Polymarket + bookmakers
-    - cron: "47 5,14,20 * * *"    # Polymarket only
+    - cron: "37 */3 * * *"   # backup only; the hourly trigger is external
   workflow_dispatch:
 
 permissions:
@@ -64,8 +64,7 @@ jobs:
 
       - name: Run the pipeline (Dagster job market_refresh)
         env:
-          # No key on Polymarket-only runs: the bookmaker step then skips itself.
-          ODDS_API_KEY: ${{ github.event.schedule != '47 5,14,20 * * *' && secrets.ODDS_API_KEY || '' }}
+          ODDS_API_KEY: ${{ secrets.ODDS_API_KEY }}
         run: dagster job execute -m orchestration.definitions -j market_refresh
 
       - name: Summary
@@ -76,6 +75,7 @@ jobs:
           print(c.sql("select status, count(*) games from gold.mart_games group by 1 order by 1"))
           print(c.sql("select * from gold.mart_match_quality order by league"))
           print(c.sql("select * from gold.mart_accuracy"))
+          print(c.sql("select league, reason, status, events, credits_remaining from bronze.odds_fetch_log order by fetched_at desc limit 8") if c.execute("select count(*) from information_schema.tables where table_name = 'odds_fetch_log'").fetchone()[0] else "no bookmaker fetches yet")
           PY
 
       - name: Publish the warehouse
@@ -89,9 +89,12 @@ jobs:
       # repository activity. Once a week, commit a short status page so the
       # schedule never lapses (and there is a readable record of the pipeline).
       - name: Weekly status page (keeps the schedule alive)
-        if: github.event.schedule == '17 11,17,23 * * *' && github.event_name == 'schedule'
         run: |
-          if [ "$(date -u +%u%H)" != "111" ]; then echo "Not Monday 11:xx UTC, skipping"; exit 0; fi
+          if [ "$(date -u +%u)" != "1" ] || [ "$(date -u +%H)" -lt 11 ]; then echo "Not Monday after 11:00 UTC, skipping"; exit 0; fi
+          git fetch -q --depth=50 origin main && git reset -q --hard origin/main
+          if [ "$(git log -1 --format=%cd --date=format:%Y-%m-%d -- docs/pipeline_status.md 2>/dev/null)" = "$(date -u +%Y-%m-%d)" ]; then
+            echo "Status page already updated today, skipping"; exit 0
+          fi
           python - <<'PY'
           import duckdb, os, datetime
           c = duckdb.connect(os.environ["WAREHOUSE_PATH"], read_only=True)

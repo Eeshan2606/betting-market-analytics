@@ -40,9 +40,11 @@ def polymarket_raw() -> None:
     load_polymarket()
 
 
-@asset(group_name="ingestion")
+@asset(group_name="ingestion", deps=[polymarket_raw])
 def bookmaker_odds_raw() -> None:
-    """Snapshot bookmaker match odds into bronze. 1 Odds API credit per league per run."""
+    """Snapshot bookmaker match odds into bronze, only for leagues with kickoffs
+    coming up (plus a daily baseline), inside the free monthly quota. Runs after
+    Polymarket because it uses the fresh game times to decide."""
     load_bookmaker_odds()
 
 
@@ -81,11 +83,12 @@ market_refresh = define_asset_job(
     },
 )
 
-# Local schedule when running `dagster dev`. The hosted refresh runs the same
-# job from GitHub Actions (.github/workflows/refresh.yml) at the same times.
+# Local schedule when running `dagster dev`: hourly, like the hosted refresh
+# (.github/workflows/refresh.yml). Each run decides itself which bookmaker
+# leagues are worth a credit, so hourly runs stay inside the free quota.
 market_refresh_schedule = ScheduleDefinition(
     job=market_refresh,
-    cron_schedule="17 11,17,23 * * *",
+    cron_schedule="7 * * * *",
     execution_timezone="UTC",
 )
 

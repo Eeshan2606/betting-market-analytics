@@ -4,9 +4,11 @@ ingestion code and the real dbt project. No network.
 Polymarket responses are real (recorded 19 Dec 2026). Bookmaker odds are
 synthetic but use The Odds API's real response shape and team naming.
 
-Two snapshots are loaded:
-  A  13 Dec 12:00 UTC  before six games, with pre-game prices from both sources
-  B  18 Dec 23:00 UTC  those six games resolved, plus upcoming games
+Three snapshots are loaded:
+  A   13 Dec 12:00 UTC  before six games, with pre-game prices from both sources
+  A2  13 Dec 15:00 UTC  Polymarket only, with a moved price for Raptors vs Thunder;
+                        the comparison must ignore it (no bookmaker price then)
+  B   18 Dec 23:00 UTC  those six games resolved, plus upcoming games
 """
 
 import copy
@@ -18,6 +20,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "polymarket_events.json").read_text())
 SNAPSHOT_A = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+SNAPSHOT_A2 = datetime(2026, 12, 13, 15, 0, tzinfo=timezone.utc)  # Polymarket-only run
 SNAPSHOT_B = datetime(2026, 12, 18, 23, 0, tzinfo=timezone.utc)
 
 SERIES_TO_LEAGUE = {10345: "nba", 12185: "nfl", 10188: "epl", 10193: "laliga"}
@@ -34,13 +37,18 @@ PREGAME_PRICES = {
 }
 
 
-def _reopen(event: dict) -> dict:
+# Prices in the later Polymarket-only snapshot.
+PREGAME_PRICES_A2 = {**PREGAME_PRICES, "1477085": ["0.20", "0.80"]}
+
+
+def _reopen(event: dict, prices_by_id=None) -> dict:
     """Turn a resolved event back into its pre-game state."""
+    prices_by_id = prices_by_id or PREGAME_PRICES
     e = copy.deepcopy(event)
     e["closed"] = False
     e.pop("ended", None)
     e.pop("score", None)
-    prices = PREGAME_PRICES[e["id"]]
+    prices = prices_by_id[e["id"]]
     for i, m in enumerate(e["markets"]):
         m["closed"] = False
         if json.loads(m["outcomes"]) == ["Yes", "No"]:
@@ -57,8 +65,9 @@ def fake_polymarket(snapshot: datetime):
         events = FIXTURE[FIXTURE_KEY[league]]
         resolved = [e for e in events if e.get("closed")]
         upcoming = [e for e in events if not e.get("closed")]
-        if snapshot == SNAPSHOT_A:
-            return [] if params["closed"] == "true" else [_reopen(e) for e in resolved]
+        if snapshot in (SNAPSHOT_A, SNAPSHOT_A2):
+            prices = PREGAME_PRICES if snapshot == SNAPSHOT_A else PREGAME_PRICES_A2
+            return [] if params["closed"] == "true" else [_reopen(e, prices) for e in resolved]
         if params["closed"] == "true":
             return resolved
         return upcoming if params.get("offset", 0) == 0 else []
@@ -203,10 +212,11 @@ def build_fixture_warehouse(db_path: Path, monkeypatch) -> Path:
     import ingestion.polymarket as polymarket
 
     monkeypatch.setenv("ODDS_API_KEY", "fixture-key")
-    for snapshot in (SNAPSHOT_A, SNAPSHOT_B):
+    for snapshot in (SNAPSHOT_A, SNAPSHOT_A2, SNAPSHOT_B):
         monkeypatch.setattr(polymarket, "get_json", fake_polymarket(snapshot))
         monkeypatch.setattr(odds_api, "get_odds", fake_odds(snapshot))
         polymarket.run(now=snapshot, db_path=db_path)
-        odds_api.run(now=snapshot, db_path=db_path)
+        if snapshot != SNAPSHOT_A2:  # A2 is a Polymarket-only run
+            odds_api.run(now=snapshot, db_path=db_path)
     run_dbt(db_path)
     return db_path

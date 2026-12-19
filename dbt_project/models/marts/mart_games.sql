@@ -1,5 +1,7 @@
--- One row per matched game. Probabilities are each source's last snapshot
--- before kickoff, so finished games are judged on what was known beforehand.
+-- One row per matched game. Both sources are judged at the same moment: the
+-- last bookmaker snapshot before kickoff, paired with the Polymarket snapshot
+-- taken in the same run (within 30 minutes of it). Polymarket-only runs add
+-- history for the charts but never give one side a fresher price.
 -- data_as_of is the latest snapshot time, used instead of the clock so the
 -- model gives the same answer whenever it is rebuilt.
 
@@ -16,12 +18,43 @@ matches as (
     select * from {{ ref('int_game_matches') }}
 ),
 
-pre_kickoff as (
-    select p.*
+probs as (
+    select p.*, m.start_time
     from {{ ref('mart_game_probabilities') }} p
     join matches m using (game_id)
     where p.snapshot_ts < m.start_time
-    qualify p.snapshot_ts = max(p.snapshot_ts) over (partition by p.game_id, p.source)
+),
+
+bookmaker_choice as (
+    select game_id, max(snapshot_ts) as bookmakers_snapshot_ts
+    from probs
+    where source = 'Bookmakers'
+    group by game_id
+),
+
+polymarket_choice as (
+    select
+        p.game_id,
+        arg_min(p.snapshot_ts, abs(epoch(p.snapshot_ts) - epoch(b.bookmakers_snapshot_ts))) as polymarket_snapshot_ts,
+        min(abs(epoch(p.snapshot_ts) - epoch(b.bookmakers_snapshot_ts)))                     as pairing_gap_seconds
+    from probs p
+    join bookmaker_choice b using (game_id)
+    where p.source = 'Polymarket'
+    group by p.game_id
+    having min(abs(epoch(p.snapshot_ts) - epoch(b.bookmakers_snapshot_ts))) <= 30 * 60
+),
+
+pre_kickoff as (
+    select p.*, c.pairing_gap_seconds
+    from probs p
+    join bookmaker_choice b on p.game_id = b.game_id and p.snapshot_ts = b.bookmakers_snapshot_ts
+    join polymarket_choice c on p.game_id = c.game_id
+    where p.source = 'Bookmakers'
+    union all
+    select p.*, c.pairing_gap_seconds
+    from probs p
+    join polymarket_choice c on p.game_id = c.game_id and p.snapshot_ts = c.polymarket_snapshot_ts
+    where p.source = 'Polymarket'
 ),
 
 wide as (
@@ -36,7 +69,8 @@ wide as (
         max(n_bookmakers)     filter (where source = 'Bookmakers')              as n_bookmakers,
         max(bookmaker_margin) filter (where source = 'Bookmakers')              as bookmaker_margin,
         max(snapshot_ts)      filter (where source = 'Bookmakers')              as bookmakers_snapshot_ts,
-        max(snapshot_ts)      filter (where source = 'Polymarket')              as polymarket_snapshot_ts
+        max(snapshot_ts)      filter (where source = 'Polymarket')              as polymarket_snapshot_ts,
+        max(pairing_gap_seconds)                                                as pairing_gap_seconds
     from pre_kickoff
     group by game_id
 ),

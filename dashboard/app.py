@@ -81,6 +81,13 @@ st.caption(
     f"are in. Data as of {data_as_of:%d %b %Y, %H:%M} UTC."
 )
 
+age_hours = (pd.Timestamp.now(tz="UTC") - data_as_of.tz_convert("UTC")).total_seconds() / 3600
+if age_hours > 3:
+    st.warning(
+        f"The latest data is {age_hours:.0f} hours old. The pipeline normally refreshes every hour, "
+        "so a run may have been delayed or failed."
+    )
+
 k1, k2, k3, k4 = st.columns(4)
 k1.metric("Upcoming games tracked", f"{len(upcoming)}")
 if not upcoming.empty:
@@ -371,8 +378,9 @@ h2.dataframe(
     hide_index=True,
 )
 st.caption(
-    f"Refreshed on GitHub's servers: both sources at 11:17, 17:17 and 23:17 UTC (just before kickoff clusters), "
-    f"Polymarket only at 05:47, 14:47 and 20:47 UTC. Reading: {DB_ORIGIN}. "
+    "Refreshed every hour on GitHub's servers. Polymarket is collected every run; bookmaker odds are "
+    "collected for a league when it has a kickoff in the next two hours, and at least once a day. "
+    f"Reading: {DB_ORIGIN}. "
     "Counts cover games in the next four days, the window both sources are collected for. "
     "Games listed by one source only are shown for review; a real miss needs a team name override."
 )
