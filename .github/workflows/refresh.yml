@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   refresh:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       WAREHOUSE_PATH: ${{ github.workspace }}/data/warehouse.duckdb
@@ -41,15 +41,15 @@ jobs:
       RUNTIME__DLTHUB_TELEMETRY: "false"
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
 
       - name: Install
-        run: pip install -r requirements.txt
+        run: pip install --retries 5 -r requirements.txt
 
       - name: Restore the latest warehouse
         run: |
@@ -112,30 +112,3 @@ jobs:
           git add docs/pipeline_status.md
           git diff --cached --quiet || git commit -m "chore: weekly pipeline status [skip ci]"
           git push
-
-  # Streamlit Community Cloud puts free apps to sleep after 12 hours without
-  # visitors, and plain HTTP pings do not count. Every third hour, open the
-  # dashboard in a real headless browser (clicking its wake-up button if it
-  # is asleep), so anyone opening the link sees the dashboard straight away.
-  keep-app-awake:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Only every third hour
-        id: due
-        run: |
-          if [ $(( 10#$(date -u +%H) % 3 )) -eq 0 ]; then echo "due=true" >> "$GITHUB_OUTPUT"; else echo "due=false" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/checkout@v4
-        if: steps.due.outputs.due == 'true'
-      - uses: actions/setup-python@v5
-        if: steps.due.outputs.due == 'true'
-        with:
-          python-version: "3.12"
-      - name: Install a headless browser
-        if: steps.due.outputs.due == 'true'
-        run: |
-          pip install playwright==1.57.0
-          python -m playwright install --with-deps chromium
-      - name: Visit the dashboard
-        if: steps.due.outputs.due == 'true'
-        run: python scripts/keep_app_awake.py https://eeshan-market-intelligence.streamlit.app
