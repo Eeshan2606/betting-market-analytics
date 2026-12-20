@@ -1,5 +1,7 @@
 """End-to-end pipeline tests on recorded API responses (no network)."""
 
+from datetime import datetime
+
 import duckdb
 import pytest
 
@@ -152,6 +154,16 @@ def test_dagster_job_runs_the_whole_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(odds_api, "DB_PATH", db)
     monkeypatch.setattr(polymarket, "get_json", fake_polymarket(SNAPSHOT_B))
     monkeypatch.setattr(odds_api, "get_odds", fake_odds(SNAPSHOT_B))
+
+    # The job reads the real clock, but the recorded data belongs to SNAPSHOT_B.
+    # Freeze "now" at that moment so this test gives the same result on any date.
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return SNAPSHOT_B if tz is not None else SNAPSHOT_B.replace(tzinfo=None)
+
+    monkeypatch.setattr(polymarket, "datetime", FrozenDatetime)
+    monkeypatch.setattr(odds_api, "datetime", FrozenDatetime)
 
     result = d.defs.get_job_def("market_refresh").execute_in_process(
         run_config={}, raise_on_error=True
