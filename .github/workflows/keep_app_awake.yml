@@ -1,0 +1,62 @@
+name: keep app awake
+
+# Streamlit Community Cloud puts free apps to sleep after 12 hours without
+# visitors, and plain HTTP pings do not count. Every third hour this opens the
+# dashboard in a real headless browser, clicking the wake-up button if the app
+# is asleep, so anyone opening the link sees the dashboard straight away.
+#
+# Kept apart from the data refresh on purpose: a problem here must never mark
+# a data refresh as failed. It is best effort, so a failed visit is reported as
+# a warning on the run (and in the run summary) instead of failing the run.
+
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-app-awake
+  cancel-in-progress: true
+
+jobs:
+  visit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Use the Google Chrome that GitHub preinstalls on its Ubuntu runners, so
+      # there is no browser download or system package install to break.
+      # Only if that Chrome is missing, fall back to Playwright's own Chromium.
+      - name: Set up the browser
+        run: |
+          pip install --retries 5 playwright==1.57.0
+          CHROME="$(command -v google-chrome || command -v google-chrome-stable || true)"
+          if [ -n "$CHROME" ]; then
+            echo "Using preinstalled Chrome: $CHROME ($("$CHROME" --version))"
+            echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          else
+            echo "No preinstalled Chrome found, installing Playwright Chromium"
+            python -m playwright install chromium
+          fi
+
+      - name: Visit the dashboard
+        id: visit
+        continue-on-error: true
+        run: python scripts/keep_app_awake.py https://eeshan-market-intelligence.streamlit.app
+
+      - name: Report
+        if: always()
+        run: |
+          if [ "${{ steps.visit.outcome }}" = "success" ]; then
+            echo "Dashboard loaded." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Dashboard visit failed::The headless visit did not load the dashboard. The data refresh is unaffected; the app may sleep until the next visit."
+            echo "Dashboard visit failed (best effort, data refresh unaffected)." >> "$GITHUB_STEP_SUMMARY"
+          fi
